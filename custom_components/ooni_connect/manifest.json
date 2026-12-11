@@ -1,15 +1,18 @@
 {
   "domain": "ooni_connect",
   "name": "Ooni Connect",
-  "codeowners": ["@RookieIVG"],
+  "codeowners": [
+    "@RookieIVG"
+  ],
   "config_flow": true,
-  "dependencies": ["bluetooth"],
+  "dependencies": [
+    "bluetooth"
+  ],
   "documentation": "https://github.com/RookieIVG/ha-ooni",
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/RookieIVG/ha-ooni/issues",
-  "requirements": ["ooni-connect-bluetooth@git+https://github.com/RookieIVG/ooni-connect-bluetooth.git@main"],
-  "version": "1.0.0",
+  "version": "1.0.1",
   "bluetooth": [
     {
       "local_name": "Ooni_DT_Hub"

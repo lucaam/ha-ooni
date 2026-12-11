@@ -12,6 +12,9 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
+# Raw temperature values at or above this are "no reading" sentinels from the hub.
+NO_READING_THRESHOLD = 0xFF00
+
 SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
         key="battery",
@@ -82,5 +85,14 @@ class OoniTemperatureSensor(CoordinatorEntity, SensorEntity):
         # For temperature_unit, extract the string value (C/F)
         if self.entity_description.key == "temperature_unit" and val is not None:
             return getattr(val, "value", str(val))
+
+        # The hub sends values near 0xFFFF (e.g. 65532) when a channel has no
+        # reading. Report them as unknown instead of a 65532 °C temperature.
+        if (
+            self.entity_description.device_class == SensorDeviceClass.TEMPERATURE
+            and isinstance(val, (int, float))
+            and val >= NO_READING_THRESHOLD
+        ):
+            return None
 
         return val
