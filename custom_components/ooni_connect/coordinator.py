@@ -89,11 +89,11 @@ class OoniConnectCoordinator(DataUpdateCoordinator[Any]):
     async def _connect_in_background(self) -> None:
         """Attempts to establish the BLE connection in the background without blocking HA."""
         try:
-            from ooni_connect_bluetooth.client import Client
-            from ooni_connect_bluetooth.packets import PacketNotify
-            from ooni_connect_bluetooth.services import NotifyCharacteristic
-            from ooni_connect_bluetooth.const import MainService
-            from ooni_connect_bluetooth.exceptions import DecodeError
+            from .ooni_connect_bluetooth.client import Client
+            from .ooni_connect_bluetooth.packets import PacketNotify
+            from .ooni_connect_bluetooth.services import NotifyCharacteristic
+            from .ooni_connect_bluetooth.const import MainService
+            from .ooni_connect_bluetooth.exceptions import DecodeError
         except ImportError as import_err:
             _LOGGER.error("Cannot import ooni_connect_bluetooth: %s", import_err)
             self._connecting = False
