@@ -7,8 +7,7 @@ every push to ``main`` the release workflow (``.github/workflows/release.yml``)
 runs ``plan``, which reads the commits since the newest release tag reachable
 from the pushed commit. When they call for a release, the workflow builds the
 zip of that version (``scripts/release/package.py``) and creates the tag and
-the GitHub release with the notes written here. HACS and the Home Assistant
-Marketplace install that zip.
+the GitHub release with the notes written here. HACS installs that zip.
 
 What each commit releases (its header: pull requests are squash-merged, so
 the header of a commit on ``main`` is the title of its pull request):
@@ -437,7 +436,7 @@ def render_notes(
     version = plan.version
     if asset:
         install = (
-            "Update from HACS or the Home Assistant Marketplace, or extract "
+            "Update from HACS, or extract "
             f"`{asset}` into `custom_components/ooni_connect/` and "
             "restart Home Assistant."
         )

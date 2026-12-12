@@ -7,14 +7,20 @@
     },
     {
       "local_name": "Ooni_DT_*"
+    },
+    {
+      "manufacturer_id": 34714
+    },
+    {
+      "service_uuid": "0000cee0-0000-1000-8000-00805f9b34fb"
     }
   ],
   "codeowners": ["@lucaam"],
   "config_flow": true,
-  "dependencies": ["bluetooth"],
+  "dependencies": ["bluetooth_adapters"],
   "documentation": "https://github.com/lucaam/ha-ooni",
   "integration_type": "device",
-  "iot_class": "local_polling",
+  "iot_class": "local_push",
   "issue_tracker": "https://github.com/lucaam/ha-ooni/issues",
   "requirements": [],
   "version": "0.0.0"

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -13,52 +11,38 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import OoniConnectCoordinator
+from .entity import OoniEntity
 
 # Raw temperature values at or above this are "no reading" sentinels from the hub.
 NO_READING_THRESHOLD = 0xFF00
 
+
+def _temperature(key: str) -> SensorEntityDescription:
+    return SensorEntityDescription(
+        key=key,
+        translation_key=key,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+    )
+
+
+# Never change the keys: they are in the unique ids of the entities.
 SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
     SensorEntityDescription(
         key="battery",
-        name="Battery",
+        translation_key="battery",
         native_unit_of_measurement=PERCENTAGE,
         device_class=SensorDeviceClass.BATTERY,
         state_class=SensorStateClass.MEASUREMENT,
     ),
-    SensorEntityDescription(
-        key="ambient_a",
-        name="Ambient Temperature A",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    SensorEntityDescription(
-        key="ambient_b",
-        name="Ambient Temperature B",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    SensorEntityDescription(
-        key="probe_p1",
-        name="Probe 1",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    SensorEntityDescription(
-        key="probe_p2",
-        name="Probe 2",
-        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
-        device_class=SensorDeviceClass.TEMPERATURE,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
+    _temperature("ambient_a"),
+    _temperature("ambient_b"),
+    _temperature("probe_p1"),
+    _temperature("probe_p2"),
 )
 
 
@@ -67,46 +51,29 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up sensors."""
+    """Set up the sensors of a hub."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
         OoniTemperatureSensor(coordinator, description) for description in SENSOR_TYPES
     )
 
 
-class OoniTemperatureSensor(CoordinatorEntity[OoniConnectCoordinator], SensorEntity):
-    """Represents an Ooni sensor."""
+class OoniTemperatureSensor(OoniEntity, SensorEntity):
+    """A temperature or the battery of the hub."""
 
-    def __init__(
-        self,
-        coordinator: OoniConnectCoordinator,
-        description: SensorEntityDescription,
-    ) -> None:
-        """Initialize the sensor of ``description``."""
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._attr_unique_id = f"{coordinator.address}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.address)},
-            name=coordinator.device_name,
-            manufacturer="Ooni",
-        )
+    entity_description: SensorEntityDescription
 
     @property
-    def native_value(self) -> Any:
-        """Return the sensor value as received from the device."""
-        if not self.coordinator.data:
-            return None
-
-        val = getattr(self.coordinator.data, self.entity_description.key, None)
-
+    def native_value(self) -> int | None:
+        """The value of the last packet; None for a channel without reading."""
+        value: int | None = getattr(
+            self.coordinator.data, self.entity_description.key, None
+        )
         # The hub sends values near 0xFFFF (e.g. 65532) when a channel has no
         # reading. Report them as unknown instead of a 65532 °C temperature.
-        if (
-            self.entity_description.device_class == SensorDeviceClass.TEMPERATURE
-            and isinstance(val, (int, float))
-            and val >= NO_READING_THRESHOLD
+        if value is None or (
+            self.entity_description.device_class is SensorDeviceClass.TEMPERATURE
+            and value >= NO_READING_THRESHOLD
         ):
             return None
-
-        return val
+        return value

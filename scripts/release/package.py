@@ -37,6 +37,7 @@ TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 REQUIRED = (
     "__init__.py",
     "manifest.json",
+    "translations/en.json",
     "brand/icon.png",
     "ooni_connect_bluetooth/__init__.py",
 )

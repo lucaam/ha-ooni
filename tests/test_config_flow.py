@@ -284,3 +284,45 @@ async def test_check_when_the_other_coordinator_is_not_connected(
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     check.establish.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "advertisement",
+    [
+        {"manufacturer_data": {34714: b"\x00"}},
+        {"service_uuids": ["0000CEE0-0000-1000-8000-00805F9B34FB"]},
+    ],
+    ids=["manufacturer id", "service uuid"],
+)
+async def test_bluetooth_discovery_of_a_hub_without_name(
+    hass: HomeAssistant, check: FakeCheck, advertisement: dict
+) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_BLUETOOTH},
+        data=service_info(name=None, **advertisement),
+    )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "bluetooth_confirm"
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == ADDRESS
+    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_NAME: ADDRESS}
+
+
+async def test_user_lists_hubs_without_name(
+    hass: HomeAssistant, check: FakeCheck
+) -> None:
+    check.discovered = [
+        service_info(name=None, manufacturer_data={34714: b"\x00"}),
+        service_info(address=OTHER, name="Speaker"),
+    ]
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+
+    assert result["data_schema"].schema[CONF_ADDRESS].container == {ADDRESS: ADDRESS}

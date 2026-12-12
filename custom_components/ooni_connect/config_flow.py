@@ -18,9 +18,25 @@ from homeassistant.components.bluetooth import (
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 
-from .const import DOMAIN
+from .const import DOMAIN, MANUFACTURER_ID, SERVICE_UUID
 
 _LOGGER = logging.getLogger(__name__)
+#: Seconds the connection check of the config flow waits for the hub.
+CHECK_TIMEOUT = 10
+
+
+def is_ooni_hub(info: BluetoothServiceInfoBleak) -> bool:
+    """Whether an advertisement is of an Ooni hub.
+
+    The hub of a Koda 2 Max advertises only its name (``Ooni_DT_Hub``);
+    others may advertise the manufacturer id or the service of the protocol.
+    """
+    name = info.name or ""
+    return (
+        name.upper().startswith("OONI")
+        or MANUFACTURER_ID in info.manufacturer_data
+        or SERVICE_UUID in (uuid.lower() for uuid in info.service_uuids)
+    )
 
 
 class OoniConnectConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -30,12 +46,10 @@ class OoniConnectConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         """Initialize the config flow."""
-        self._discovery_info: BluetoothServiceInfoBleak | None = None
         self._discovered_devices: dict[str, str] = {}
         self._address: str = ""
         self._name: str = ""
         self._rssi: int | None = None
-        self._connection_failed: bool = False
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
@@ -56,11 +70,10 @@ class OoniConnectConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 return self.async_abort(reason="already_configured")
 
-        device_name = discovery_info.name or discovery_info.address
-        if not device_name.upper().startswith("OONI"):
+        if not is_ooni_hub(discovery_info):
             return self.async_abort(reason="not_ooni_device")
 
-        self._discovery_info = discovery_info
+        device_name = discovery_info.name or discovery_info.address
         self._address = discovery_info.address
         self._name = device_name
         self._rssi = discovery_info.rssi
@@ -103,9 +116,8 @@ class OoniConnectConfigFlow(ConfigFlow, domain=DOMAIN):
             address = discovery_info.address
             if address in current_addresses:
                 continue
-            name = discovery_info.name or address
-            if name.upper().startswith("OONI"):
-                self._discovered_devices[address] = name
+            if is_ooni_hub(discovery_info):
+                self._discovered_devices[address] = discovery_info.name or address
 
         if not self._discovered_devices:
             return self.async_abort(reason="no_devices_found")
@@ -192,7 +204,7 @@ class OoniConnectConfigFlow(ConfigFlow, domain=DOMAIN):
         client: BleakClient | None = None
         try:
             _LOGGER.debug("Config flow: attempting connection to %s", self._address)
-            async with asyncio.timeout(10):
+            async with asyncio.timeout(CHECK_TIMEOUT):
                 client = await establish_connection(
                     BleakClient,
                     device=ble_device,
@@ -200,7 +212,7 @@ class OoniConnectConfigFlow(ConfigFlow, domain=DOMAIN):
                     max_attempts=1,
                 )
         except TimeoutError:
-            return False, "Connection timed out after 10 seconds"
+            return False, f"Connection timed out after {CHECK_TIMEOUT} seconds"
         except Exception as err:  # noqa: BLE001 (the BLE stack raises anything)
             _LOGGER.debug("Config flow: connection check failed: %s", err)
             # Strip the advice suffix that bleak_retry_connector appends

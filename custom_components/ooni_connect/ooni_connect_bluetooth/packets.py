@@ -95,6 +95,9 @@ class PacketNotify(Packet):
     temperature_unit: TemperatureUnit = field(
         default_factory=lambda: TemperatureUnit.CELCIUS
     )
+    #: The notification as received (diagnostics: the meaning of the flag bits
+    #: and of the other bytes is not fully known).
+    raw: bytes = field(default=b"", repr=False, compare=False)
 
     @classmethod
     def decode(cls, data: bytes) -> Self:
@@ -136,6 +139,7 @@ class PacketNotify(Packet):
             probe_p2_connected=bool(probe_p2_connected),
             eco_mode=bool(eco_mode),
             temperature_unit=temperature_unit,
+            raw=bytes(data),
         )
 
     @classmethod

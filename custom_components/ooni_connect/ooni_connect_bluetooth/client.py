@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable
 
@@ -83,11 +84,14 @@ class Client:
         try:
             client = Client(bleak_client, notify_callback)
             await client._start_notify()
-        except Exception:
+        except BaseException:
             # FIX: previously this swallowed the error (`pass`) and returned a
             # client wrapping an already-disconnected BleakClient. Re-raise so
             # the caller (e.g. the Home Assistant coordinator) can retry.
-            await bleak_client.disconnect()
+            # Also when cancelled (BaseException): the device accepts a single
+            # connection, which must not stay open.
+            with contextlib.suppress(Exception):
+                await bleak_client.disconnect()
             raise
         return client
 

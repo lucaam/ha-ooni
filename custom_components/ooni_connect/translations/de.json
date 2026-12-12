@@ -1,0 +1,61 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "bluetooth_confirm": {
+        "title": "Ooni-Connect-Gerät hinzufügen",
+        "description": "Möchtest du **{name}** zu Home Assistant hinzufügen?"
+      },
+      "user": {
+        "title": "Ooni-Connect-Gerät hinzufügen",
+        "description": "Wähle den Ooni-Hub, den du hinzufügen möchtest. Stelle sicher, dass er eingeschaltet und nicht mit der Ooni-App verbunden ist.",
+        "data": {
+          "address": "Gerät"
+        }
+      },
+      "connection_check": {
+        "title": "Gerät erkannt, aber nicht erreichbar",
+        "description": "**{name}** wurde per Bluetooth erkannt (Signalstärke: {rssi} dBm), aber Home Assistant konnte keine Verbindung herstellen.\n\n**Fehler:** `{error}`\n\nDas Gerät wird hinzugefügt, aber **es erscheinen keine Sensordaten, bis eine Verbindung zustande kommt**.\n\nHäufige Ursachen:\n- **Die Ooni-App ist auf iOS/Android geöffnet**: schließe sie komplett, sie blockiert andere Verbindungen\n- **Bonding-Problem**: setze das Thermometer auf Werkseinstellungen zurück\n- **Zu wenige Bluetooth-Proxys**: jeder Proxy hat nur wenige gleichzeitige Verbindungsplätze; wenn du mehrere BLE-Geräte hast, füge weitere Proxys in der Nähe hinzu\n- **Proxy zu weit entfernt**: bringe einen Proxy näher an den Ofen\n\nHome Assistant versucht es im Hintergrund automatisch weiter.",
+        "submit": "Trotzdem hinzufügen"
+      }
+    },
+    "abort": {
+      "already_configured": "Gerät ist bereits konfiguriert",
+      "no_devices_found": "Keine Ooni-Geräte in der Nähe gefunden. Stelle sicher, dass das Gerät eingeschaltet und nicht mit der Ooni-App verbunden ist.",
+      "not_ooni_device": "Dies ist kein Ooni-Connect-Gerät"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "eco_mode": {
+        "name": "Eco-Modus"
+      },
+      "probe_p1_connected": {
+        "name": "Sonde 1 verbunden"
+      },
+      "probe_p2_connected": {
+        "name": "Sonde 2 verbunden"
+      },
+      "status_connected": {
+        "name": "Bluetooth-Verbindung"
+      }
+    },
+    "sensor": {
+      "ambient_a": {
+        "name": "Umgebungstemperatur A"
+      },
+      "ambient_b": {
+        "name": "Umgebungstemperatur B"
+      },
+      "battery": {
+        "name": "Batterie"
+      },
+      "probe_p1": {
+        "name": "Sonde 1"
+      },
+      "probe_p2": {
+        "name": "Sonde 2"
+      }
+    }
+  }
+}
