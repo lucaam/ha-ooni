@@ -18,6 +18,9 @@ OUT_OF_SLOTS_RETRY_INTERVAL: Final = 300
 #: Attempts of bleak-retry-connector per connection: kept low so that one run
 #: does not use up the connection slots of a proxy.
 CONNECT_MAX_ATTEMPTS: Final = 3
+#: Seconds an unload waits for a running connection attempt to end (it then
+#: closes its connection) before cancelling it.
+SHUTDOWN_TIMEOUT: Final = 10
 
 #: Advertised by some hubs (manifest.json matches them too); the hub of a
 #: Koda 2 Max advertises only its name, with the manufacturer id 0xFFFF.

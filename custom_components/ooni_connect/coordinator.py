@@ -5,7 +5,10 @@ single connection: the coordinator holds it. Its 60 second "update" does not
 poll the hub, it only starts a connection attempt in the background when the
 hub is disconnected; an advertisement of the hub starts one at once. Failed
 attempts wait before the next one (longer when a Bluetooth proxy has no free
-connection slot).
+connection slot), which a timer starts.
+
+Every attempt has a generation: the callbacks of an older connection (a late
+disconnect, a packet) are ignored, so that they never touch the current one.
 
 ``data`` is the last packet while connected, and None from the moment the
 connection is lost: the entities are unavailable instead of showing the last
@@ -18,6 +21,8 @@ import asyncio
 import contextlib
 import logging
 import time
+from datetime import datetime
+from functools import partial
 
 from bleak_retry_connector import BleakOutOfConnectionSlotsError
 from homeassistant.components.bluetooth import (
@@ -30,6 +35,7 @@ from homeassistant.components.bluetooth import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
@@ -37,6 +43,7 @@ from .const import (
     DOMAIN,
     MIN_RETRY_INTERVAL,
     OUT_OF_SLOTS_RETRY_INTERVAL,
+    SHUTDOWN_TIMEOUT,
     UPDATE_INTERVAL,
 )
 from .ooni_connect_bluetooth.client import Client
@@ -66,6 +73,10 @@ class OoniConnectCoordinator(DataUpdateCoordinator[PacketNotify | None]):
         self._connecting = False
         #: time.monotonic() before which no connection is attempted.
         self._next_attempt = float("-inf")
+        #: The retry after a failed attempt.
+        self._unsub_retry: CALLBACK_TYPE | None = None
+        #: The attempt the current connection comes from (see the docstring).
+        self._generation = 0
         #: A failed attempt was logged as a warning: the next ones are debug.
         self._failure_logged = False
         self._stopping = False
@@ -112,24 +123,43 @@ class OoniConnectCoordinator(DataUpdateCoordinator[PacketNotify | None]):
             or time.monotonic() < self._next_attempt
         ):
             return
+        self._cancel_retry()
         # Set the flag before creating the task: a second call (another
         # advertisement, the next update) does not start a second attempt.
         self._connecting = True
+        self._generation += 1
         self._connection_task = self.config_entry.async_create_background_task(
-            self.hass, self._connect(), f"{DOMAIN} connect {self.address}"
+            self.hass,
+            self._connect(self._generation),
+            f"{DOMAIN} connect {self.address}",
         )
 
     @callback
-    def _handle_packet(self, packet: Packet) -> None:
+    def _async_retry(self, _now: datetime) -> None:
+        """The wait after a failed attempt is over."""
+        self._unsub_retry = None
+        self._next_attempt = float("-inf")
+        self._async_connect_if_needed()
+
+    def _cancel_retry(self) -> None:
+        if self._unsub_retry is not None:
+            self._unsub_retry()
+            self._unsub_retry = None
+
+    @callback
+    def _handle_packet(self, generation: int, packet: Packet) -> None:
         """A packet notified by the hub."""
-        if self._stopping:
+        if self._stopping or generation != self._generation:
             return
         _LOGGER.debug("Packet from %s: %s", self.address, packet)
         self.async_set_updated_data(packet)
 
     @callback
-    def _on_disconnected(self) -> None:
+    def _on_disconnected(self, generation: int) -> None:
         """The connection is lost: drop the readings, reconnect later."""
+        if generation != self._generation:
+            # An older connection, already replaced.
+            return
         self.client = None
         if self._stopping:
             return
@@ -143,12 +173,24 @@ class OoniConnectCoordinator(DataUpdateCoordinator[PacketNotify | None]):
         """Start a connection attempt if needed; the readings while connected."""
         if self.is_connected:
             return self.data
-        # A connection bleak reports as down without a disconnect callback.
-        self.client = None
+        if self.client is not None:
+            # Down for bleak, without a disconnect callback: close it anyway
+            # and ignore its callbacks from now on.
+            stale, self.client = self.client, None
+            self._generation += 1
+            self.config_entry.async_create_background_task(
+                self.hass, self._close(stale), f"{DOMAIN} close {self.address}"
+            )
         self._async_connect_if_needed()
         return None
 
-    async def _connect(self) -> None:
+    @staticmethod
+    async def _close(client: Client) -> None:
+        """Close a connection, whatever its state."""
+        with contextlib.suppress(Exception):
+            await client.disconnect()
+
+    async def _connect(self, generation: int) -> None:
         """One connection attempt, in the background."""
         # A real attempt (the hub was in the scanner) waits before the next
         # one; a hub out of range is looked up again at the next update or
@@ -165,15 +207,16 @@ class OoniConnectCoordinator(DataUpdateCoordinator[PacketNotify | None]):
             _LOGGER.debug("Connecting to the Ooni hub %s", self.address)
             client = await Client.connect(
                 device,
-                notify_callback=self._handle_packet,
-                disconnected_callback=self._on_disconnected,
+                notify_callback=partial(self._handle_packet, generation),
+                disconnected_callback=partial(self._on_disconnected, generation),
                 max_attempts=CONNECT_MAX_ATTEMPTS,
             )
             if not client.is_connected:
                 self._log_failure("the hub dropped the connection")
                 return
             if self._stopping:
-                await client.disconnect()
+                # Unloading: the shutdown waits for this attempt to end.
+                await self._close(client)
                 return
             self.client = client
             wait = None
@@ -190,6 +233,12 @@ class OoniConnectCoordinator(DataUpdateCoordinator[PacketNotify | None]):
             self._connecting = False
             if wait is not None:
                 self._next_attempt = time.monotonic() + wait
+                if not self._stopping:
+                    # Advertisements trigger an attempt only when they change:
+                    # a timer makes sure the next one comes.
+                    self._unsub_retry = async_call_later(
+                        self.hass, wait, self._async_retry
+                    )
 
     def _log_failure(self, reason: str) -> None:
         """A failed attempt: a warning the first time, then debug."""
@@ -205,13 +254,17 @@ class OoniConnectCoordinator(DataUpdateCoordinator[PacketNotify | None]):
     async def async_shutdown(self) -> None:
         """Stop reconnecting and close the connection (unload, stop)."""
         self._stopping = True
+        self._cancel_retry()
         await super().async_shutdown()
         task, self._connection_task = self._connection_task, None
         if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            # Let a running attempt end: it closes its own connection. A task
+            # cancelled while subscribing would leave the hub connected (and
+            # unable to accept another connection).
+            _done, pending = await asyncio.wait({task}, timeout=SHUTDOWN_TIMEOUT)
+            if pending:
+                task.cancel()
+                await asyncio.wait({task}, timeout=SHUTDOWN_TIMEOUT)
         client, self.client = self.client, None
         if client is not None:
-            with contextlib.suppress(Exception):
-                await client.disconnect()
+            await self._close(client)

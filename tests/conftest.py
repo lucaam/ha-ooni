@@ -107,6 +107,13 @@ def bluetooth(enable_bluetooth: None) -> None:
     """Home Assistant's Bluetooth integration, with a mocked scanner."""
 
 
+@pytest.fixture(autouse=True)
+def short_shutdown_timeout() -> Generator[None]:
+    """An unload waits 0.2 s (not 10) for a connection attempt that hangs."""
+    with patch("custom_components.ooni_connect.coordinator.SHUTDOWN_TIMEOUT", 0.2):
+        yield
+
+
 async def settle(hass: HomeAssistant) -> None:
     """Let everything run, the connection attempts (background tasks) too."""
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -118,11 +125,7 @@ class FakeHub:
     def __init__(self) -> None:
         """A hub in range that accepts connections."""
         self.in_range = True
-        self.client = MagicMock(name="BleakClient")
-        self.client.address = ADDRESS
-        self.client.is_connected = True
-        self.client.start_notify = AsyncMock()
-        self.client.disconnect = AsyncMock(side_effect=self._disconnect)
+        self.client = self.new_client()
         self.establish = AsyncMock(side_effect=self._establish)
         #: Raised by the next connection attempts (None: they succeed).
         self.failure: Exception | None = None
@@ -130,18 +133,32 @@ class FakeHub:
         self.advertisement_callback: Callable[[Any, Any], None] | None = None
         self.unsubscribe = MagicMock(name="unsubscribe")
 
+    @staticmethod
+    def new_client() -> MagicMock:
+        """A BleakClient (the next connections use it once it is ``client``)."""
+        client = MagicMock(name="BleakClient")
+        client.address = ADDRESS
+        client.is_connected = True
+        client.start_notify = AsyncMock()
+        client.disconnect = AsyncMock()
+        return client
+
     async def _establish(self, *args: Any, **kwargs: Any) -> MagicMock:
         if self.failure is not None:
             raise self.failure
-        self.disconnected_callback = kwargs.get("disconnected_callback")
+        client = self.client
+        callback = kwargs.get("disconnected_callback")
+        self.disconnected_callback = callback
+
+        async def disconnect() -> None:
+            # bleak calls the disconnected callback of that connection.
+            self._drop(client, callback)
+
+        client.disconnect.side_effect = disconnect
         # A real connection takes a while: let the loop run meanwhile.
         await asyncio.sleep(0)
-        self.client.is_connected = True
-        return self.client
-
-    async def _disconnect(self) -> None:
-        """Close the connection: bleak calls the disconnected callback."""
-        self.drop()
+        client.is_connected = True
+        return client
 
     def register(self, hass: Any, callback: Any, matcher: Any, mode: Any) -> Any:
         """``async_register_callback``: keep the callback of advertisements."""
@@ -170,9 +187,13 @@ class FakeHub:
 
     def drop(self) -> None:
         """Lose the connection, as bleak reports it."""
-        self.client.is_connected = False
-        if self.disconnected_callback is not None:
-            self.disconnected_callback(self.client)
+        self._drop(self.client, self.disconnected_callback)
+
+    @staticmethod
+    def _drop(client: MagicMock, callback: Callable[[Any], None] | None) -> None:
+        client.is_connected = False
+        if callback is not None:
+            callback(client)
 
 
 @pytest.fixture

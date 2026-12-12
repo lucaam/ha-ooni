@@ -140,7 +140,7 @@ async def test_a_connection_that_bleak_reports_down(
     assert hub.establish.await_count == 2
 
 
-async def test_waits_after_a_failed_attempt(
+async def test_retries_60_seconds_after_a_failed_attempt(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     config_entry: MockConfigEntry,
@@ -151,22 +151,21 @@ async def test_waits_after_a_failed_attempt(
     hub.failure = None
 
     assert coordinator.seconds_to_next_attempt == 60
-    hub.advertise()
+    # An advertisement does not start an attempt before the end of the wait.
     freezer.tick(timedelta(seconds=59))
     hub.advertise()
     await settle(hass)
     assert hub.establish.await_count == 1
 
-    freezer.tick(timedelta(seconds=1))
-    hub.advertise()
-    await settle(hass)
+    # The timer does, without waiting for an update or an advertisement.
+    await wait(hass, freezer, 1)
 
     assert hub.establish.await_count == 2
     assert coordinator.is_connected
     assert coordinator.seconds_to_next_attempt == 0
 
 
-async def test_waits_longer_without_a_free_connection_slot(
+async def test_retries_5_minutes_later_without_a_free_connection_slot(
     hass: HomeAssistant,
     freezer: FrozenDateTimeFactory,
     config_entry: MockConfigEntry,
@@ -186,12 +185,63 @@ async def test_waits_longer_without_a_free_connection_slot(
     await settle(hass)
     assert hub.establish.await_count == 1
 
-    freezer.tick(timedelta(seconds=1))
-    hub.advertise()
-    await settle(hass)
+    await wait(hass, freezer, 1)
 
     assert hub.establish.await_count == 2
     assert coordinator.is_connected
+
+
+async def test_an_attempt_cancels_the_pending_retry(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    hub: FakeHub,
+) -> None:
+    hub.failure = BleakError("timeout")
+    coordinator = await setup(hass, config_entry)
+    hub.failure = None
+    await wait(hass, freezer, 60)
+    assert coordinator.is_connected
+    hub.drop()
+
+    # The reconnection at the next update is the only attempt.
+    await wait(hass, freezer, 61)
+    await wait(hass, freezer, 61)
+
+    assert hub.establish.await_count == 3
+    assert coordinator.is_connected
+
+
+async def test_callbacks_of_an_older_connection_are_ignored(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    init_integration: MockConfigEntry,
+    hub: FakeHub,
+) -> None:
+    coordinator = coordinator_of(hass, init_integration)
+    old = hub.client
+    old_notify = hub.notify
+    old_disconnected = hub.disconnected_callback
+    # Down for bleak, without a callback; the next connection is a new one.
+    old.is_connected = False
+    hub.client = hub.new_client()
+
+    await wait(hass, freezer, 61)
+
+    old.disconnect.assert_awaited_once()
+    assert coordinator.client.bleak_client is hub.client
+    hub.send(packet(ambient_a=420))
+    await settle(hass)
+
+    # The old connection reports late: nothing changes.
+    assert old_disconnected is not None
+    old_disconnected(old)
+    old_notify(None, bytearray(packet(ambient_a=999)))
+    await settle(hass)
+
+    assert coordinator.is_connected
+    assert coordinator.data.ambient_a == 420
+    assert hub.establish.await_count == 2
 
 
 async def test_one_attempt_at_a_time(
@@ -298,29 +348,30 @@ async def test_undecodable_packets_are_ignored(
     assert coordinator.data.ambient_a == 401
 
 
-async def test_unload_cancels_a_pending_attempt(
+async def test_unload_while_subscribing_closes_the_connection(
     hass: HomeAssistant, config_entry: MockConfigEntry, hub: FakeHub
 ) -> None:
-    started = asyncio.Event()
+    subscribing = asyncio.Event()
 
-    async def hang(*args: object, **kwargs: object) -> object:
-        started.set()
+    async def hang(*args: object) -> None:
+        subscribing.set()
         await asyncio.Event().wait()
-        return hub.client  # pragma: no cover
 
-    hub.establish.side_effect = hang
+    hub.client.start_notify = AsyncMock(side_effect=hang)
     assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await started.wait()
-    task = coordinator_of(hass, config_entry)._connection_task
+    await subscribing.wait()
+    coordinator = coordinator_of(hass, config_entry)
 
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await settle(hass)
 
-    assert task is not None
-    assert task.cancelled()
+    # Connected, never subscribed: the hub must not stay connected.
+    hub.client.disconnect.assert_awaited_once()
+    assert not hub.client.is_connected
+    assert coordinator.client is None
 
 
-async def test_a_connection_that_completes_while_unloading_is_closed(
+async def test_unload_lets_a_running_attempt_end_and_closes_it(
     hass: HomeAssistant, config_entry: MockConfigEntry, hub: FakeHub
 ) -> None:
     started = asyncio.Event()
@@ -336,12 +387,39 @@ async def test_a_connection_that_completes_while_unloading_is_closed(
     await started.wait()
     coordinator = coordinator_of(hass, config_entry)
 
-    coordinator._stopping = True
+    unload = hass.async_create_task(
+        hass.config_entries.async_unload(config_entry.entry_id)
+    )
+    await asyncio.sleep(0.01)
     release.set()
+    assert await unload
     await settle(hass)
 
-    assert coordinator.client is None
     hub.client.disconnect.assert_awaited_once()
+    assert coordinator.client is None
+
+
+async def test_shutdown_cancels_an_attempt_that_does_not_end(
+    hass: HomeAssistant, config_entry: MockConfigEntry, hub: FakeHub
+) -> None:
+    started = asyncio.Event()
+
+    async def hang(*args: object, **kwargs: object) -> object:
+        started.set()
+        await asyncio.Event().wait()
+        return hub.client  # pragma: no cover
+
+    hub.establish.side_effect = hang
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await started.wait()
+    coordinator = coordinator_of(hass, config_entry)
+    task = coordinator._connection_task
+
+    await coordinator.async_shutdown()
+
+    assert task is not None
+    assert task.cancelled()
+    assert coordinator.client is None
 
 
 async def test_nothing_happens_after_the_unload(
