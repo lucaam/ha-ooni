@@ -85,6 +85,8 @@ class OoniConnectCoordinator(DataUpdateCoordinator[Any]):
         """Handle the loss of the connection."""
         _LOGGER.warning("Ooni connection lost")
         self.client = None
+        # Notify entities so connection-related sensors update immediately.
+        self.async_set_updated_data(self._last_data)
 
     async def _async_update_data(self) -> Any:
         """Start a connection attempt when needed; called periodically by HA."""
@@ -165,6 +167,9 @@ class OoniConnectCoordinator(DataUpdateCoordinator[Any]):
                     if bleak_client.is_connected:
                         self.client = client
                         _LOGGER.info("Ooni successfully connected in the background")
+                        # Notify entities so connection-related sensors update
+                        # immediately.
+                        self.async_set_updated_data(self._last_data)
                     else:
                         _LOGGER.error("Connection returned but device is not connected")
                         self.client = None

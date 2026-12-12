@@ -1,9 +1,15 @@
 """The connection, probe and eco mode binary sensors."""
 
+from datetime import timedelta
+
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from .conftest import ADDRESS, CELSIUS, ECO, PROBE_1, PROBE_2, FakeHub, packet
 from .helpers import state
@@ -67,3 +73,32 @@ async def test_the_connection_sensor_stays_available_when_out_of_range(
     await hass.async_block_till_done()
 
     assert state(hass, "binary_sensor", "status_connected").state == STATE_OFF
+
+
+async def test_the_connection_sensor_turns_off_as_soon_as_the_connection_is_lost(
+    hass: HomeAssistant, init_integration: MockConfigEntry, hub: FakeHub
+) -> None:
+    hub.drop()
+    await hass.async_block_till_done()
+
+    assert state(hass, "binary_sensor", "status_connected").state == STATE_OFF
+
+
+async def test_the_connection_sensor_turns_on_as_soon_as_connected(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    config_entry: MockConfigEntry,
+    hub: FakeHub,
+) -> None:
+    hub.in_range = False
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, "binary_sensor", "status_connected").state == STATE_OFF
+
+    hub.in_range = True
+    # The update that starts the connection attempt, not a later one.
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert state(hass, "binary_sensor", "status_connected").state == STATE_ON

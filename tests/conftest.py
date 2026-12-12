@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import struct
 import time
@@ -119,6 +120,8 @@ class FakeHub:
 
     async def _establish(self, *args: Any, **kwargs: Any) -> MagicMock:
         self.disconnected_callback = kwargs.get("disconnected_callback")
+        # A real connection takes a while: let the loop run meanwhile.
+        await asyncio.sleep(0)
         return self.client
 
     def device(self, hass: Any, address: str, connectable: bool) -> Any:
