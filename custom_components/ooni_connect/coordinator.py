@@ -49,7 +49,9 @@ class OoniConnectCoordinator(DataUpdateCoordinator[Any]):
         self._last_data: PacketNotify | None = None
         self._lock = asyncio.Lock()
         self._connection_task: asyncio.Task[None] | None = None
-        self._last_connect_attempt: float = 0
+        # No attempt yet: the first one starts at once. (0 would delay it
+        # while time.monotonic(), the uptime of the host, is below 60 s.)
+        self._last_connect_attempt: float = float("-inf")
         self._connecting: bool = False
 
     @property
