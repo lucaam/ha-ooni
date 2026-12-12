@@ -1,11 +1,20 @@
+"""The connection, probe and eco mode states of the Ooni Connect hub."""
+
+from __future__ import annotations
+
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .coordinator import OoniConnectCoordinator
 
 BINARY_SENSORS: tuple[BinarySensorEntityDescription, ...] = (
     BinarySensorEntityDescription(
@@ -30,36 +39,46 @@ BINARY_SENSORS: tuple[BinarySensorEntityDescription, ...] = (
     ),
 )
 
-async def async_setup_entry(hass, entry, async_add_entities):
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
     """Set up binary sensors."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
-        OoniBinarySensor(coordinator, description)
-        for description in BINARY_SENSORS
+        OoniBinarySensor(coordinator, description) for description in BINARY_SENSORS
     )
 
-class OoniBinarySensor(CoordinatorEntity, BinarySensorEntity):
+
+class OoniBinarySensor(CoordinatorEntity[OoniConnectCoordinator], BinarySensorEntity):
     """Represents a binary (on/off) sensor."""
 
-    def __init__(self, coordinator, description):
+    def __init__(
+        self,
+        coordinator: OoniConnectCoordinator,
+        description: BinarySensorEntityDescription,
+    ) -> None:
+        """Initialize the binary sensor of ``description``."""
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.address}_{description.key}"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, coordinator.address)},
-            "name": coordinator.device_name,
-            "manufacturer": "Ooni",
-        }
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, coordinator.address)},
+            name=coordinator.device_name,
+            manufacturer="Ooni",
+        )
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         """Return whether the sensor is on or off."""
-
         # Special case: the connection sensor itself
         if self.entity_description.key == "status_connected":
             return self.coordinator.is_connected
 
-        # All other sensors (probes, eco mode): return None when no data is available
+        # All other sensors (probes, eco mode): return None when no data is
+        # available
         if not self.coordinator.data:
             return None
 
@@ -68,7 +87,8 @@ class OoniBinarySensor(CoordinatorEntity, BinarySensorEntity):
     @property
     def available(self) -> bool:
         """Return whether the sensor is available."""
-        # The connection sensor is always available (it represents the connection state itself)
+        # The connection sensor is always available (it represents the
+        # connection state itself)
         if self.entity_description.key == "status_connected":
             return True
 

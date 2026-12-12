@@ -1,0 +1,10 @@
+# Tests against the latest Home Assistant ("Tests (latest Home Assistant)").
+# pytest-homeassistant-custom-component pins homeassistant, pytest and its
+# plugins (pytest-asyncio, pytest-cov, ...); the Bluetooth libraries (bleak,
+# bleak-retry-connector, habluetooth) come with homeassistant.
+pytest-homeassistant-custom-component==0.13.375
+# Requirements of Home Assistant's usb integration, which its bluetooth
+# integration imports: Home Assistant installs them at runtime, the tests do
+# not.
+aiousbwatcher==1.1.2
+serialx==1.11.0

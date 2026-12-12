@@ -1,0 +1,21 @@
+# Tests against the oldest Home Assistant the integration supports
+# ("Tests (minimum Home Assistant)"): "homeassistant" in hacs.json, which
+# HACS reads to offer a release only to newer versions.
+# Raise both together; Renovate leaves this file alone.
+pytest-homeassistant-custom-component==0.13.195  # homeassistant==2024.12.5
+# The Bluetooth libraries as Home Assistant 2024.12 pins them (requirements
+# of its bluetooth integration): homeassistant itself would pull the latest
+# ones, which that version does not run with.
+bleak==0.22.3
+bleak-retry-connector==3.6.0
+bluetooth-adapters==0.20.2
+bluetooth-auto-recovery==1.4.2
+bluetooth-data-tools==1.20.0
+dbus-fast==2.24.3
+habluetooth==3.6.0
+# Requirements of its usb integration, which bluetooth imports.
+pyserial==3.5
+pyudev==0.24.1
+# Not pinned by Home Assistant 2024.12: the newer releases start a thread the
+# test harness of that version reports as left behind.
+pycares==4.5.0

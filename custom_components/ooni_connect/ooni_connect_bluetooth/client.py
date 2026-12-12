@@ -1,9 +1,9 @@
+"""A connection to the Ooni Connect hub."""
+
 from __future__ import annotations
 
 import logging
-from asyncio import Future
 from collections.abc import Callable
-from typing import TypeVar
 
 from bleak import BleakClient
 from bleak.backends.characteristic import BleakGATTCharacteristic
@@ -17,13 +17,14 @@ from .services import NotifyCharacteristic
 
 _LOGGER = logging.getLogger(__name__)
 
-_PacketNotifyType = TypeVar("_PacketNotifyType", bound=PacketNotify)
-
 
 class Client:
+    """A connected hub: its packets go to the notify callbacks."""
+
     def __init__(
         self, client: BleakClient, notify_callback: Callable[[Packet], None] | None
     ) -> None:
+        """Wrap a connected ``BleakClient``."""
         self.bleak_client = client
         self._notify_callbacks: list[Callable[[Packet], None]] = []
         if notify_callback:
@@ -31,16 +32,16 @@ class Client:
 
     @property
     def is_connected(self) -> bool:
+        """Whether the Bluetooth connection is up."""
         return self.bleak_client.is_connected
 
     def notify_callbacks(self, packet: Packet) -> None:
+        """Pass a packet to every notify callback."""
         for callback in self._notify_callbacks:
             callback(packet)
 
     async def _start_notify(self) -> None:
-        def notify_data(
-            char_specifier: BleakGATTCharacteristic, data: bytearray
-        ) -> None:
+        def notify_data(_char: BleakGATTCharacteristic, data: bytearray) -> None:
             try:
                 packet_data = NotifyCharacteristic.decode(data)
                 packet = PacketNotify.decode(packet_data)
@@ -48,7 +49,7 @@ class Client:
                 # FIX: previously `packet` stayed unbound here and the code fell
                 # through to notify_callbacks(packet), raising NameError inside
                 # the BLE notify handler. Bail out cleanly instead.
-                _LOGGER.error("Failed to decode %s: %s", data, exc)
+                _LOGGER.error("Failed to decode %s: %s", data, exc)  # noqa: TRY400
                 return
 
             _LOGGER.debug("Notify: %s", packet)
@@ -63,6 +64,8 @@ class Client:
         disconnected_callback: Callable[[], None] | None = None,
         max_attempts: int = 3,
     ) -> Client:
+        """Connect to ``device`` and start the notifications."""
+
         def _disconnected_callback(client: BleakClient) -> None:
             _LOGGER.info("Device disconnected %s", client.address)
             if disconnected_callback:
@@ -89,24 +92,5 @@ class Client:
         return client
 
     async def disconnect(self) -> None:
+        """Close the Bluetooth connection."""
         await self.bleak_client.disconnect()
-
-    async def read(self, packet_type: type[_PacketNotifyType]) -> _PacketNotifyType:
-        # NOTE: this calls self.request(...), which is not implemented on Client
-        # (only PacketNotify.request exists and raises NotImplementedError).
-        # read() therefore cannot work until a request/write path is added.
-        # It is unused by the Home Assistant integration, which relies purely on
-        # notifications, but should be implemented or removed for completeness.
-        result: Future[_PacketNotifyType] = Future()
-
-        def _callback(packet: Packet) -> None:
-            if isinstance(packet, packet_type):
-                if not result.cancelled() and not result.done():
-                    result.set_result(packet)
-
-        self._notify_callbacks.append(_callback)
-        try:
-            await self.request(packet_type)  # type: ignore[attr-defined]
-            return await result
-        finally:
-            self._notify_callbacks.remove(_callback)

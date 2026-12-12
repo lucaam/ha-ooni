@@ -1,0 +1,182 @@
+"""Fixtures: a fake Ooni Connect hub over a mocked Bluetooth stack."""
+
+from __future__ import annotations
+
+import inspect
+import struct
+import time
+from collections.abc import Callable, Generator
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from bleak.backends.device import BLEDevice
+from bleak.backends.scanner import AdvertisementData
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.const import CONF_ADDRESS, CONF_NAME
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.ooni_connect.const import DOMAIN
+
+ADDRESS = "AA:BB:CC:DD:EE:FF"
+NAME = "Ooni_DT_Hub"
+#: The bit flags of the first byte of a notification.
+CELSIUS = 0x10
+PROBE_1 = 0x04
+PROBE_2 = 0x08
+ECO = 0x80
+#: What the hub sends for a channel without a reading.
+NO_READING = 65532
+
+
+def packet(
+    *,
+    flags: int = CELSIUS | PROBE_1,
+    ambient_a: int = 401,
+    ambient_b: int = 389,
+    probe_p1: int = 63,
+    probe_p2: int = NO_READING,
+    battery: int = 87,
+) -> bytes:
+    """A notification of the hub (11 bytes, temperatures little endian)."""
+    return (
+        bytes([flags, 0])
+        + struct.pack("<4H", ambient_a, ambient_b, probe_p1, probe_p2)
+        + bytes([battery])
+    )
+
+
+#: bleak < 1.0 (Home Assistant 2024.12) wants the RSSI of a device.
+_DEVICE_HAS_RSSI = "rssi" in inspect.signature(BLEDevice.__init__).parameters
+
+
+def ble_device(address: str = ADDRESS, name: str | None = NAME) -> BLEDevice:
+    """A Bluetooth device."""
+    if _DEVICE_HAS_RSSI:
+        return BLEDevice(address, name, None, rssi=-60)
+    return BLEDevice(address, name, None)
+
+
+def service_info(
+    address: str = ADDRESS,
+    name: str | None = NAME,
+    rssi: int = -60,
+    manufacturer_data: dict[int, bytes] | None = None,
+    service_uuids: list[str] | None = None,
+) -> BluetoothServiceInfoBleak:
+    """What Home Assistant's Bluetooth integration knows of an advertisement."""
+    manufacturer_data = manufacturer_data or {0xFFFF: b"\x01\x02"}
+    service_uuids = service_uuids or []
+    advertisement = AdvertisementData(
+        local_name=name,
+        manufacturer_data=manufacturer_data,
+        service_data={},
+        service_uuids=service_uuids,
+        tx_power=-127,
+        rssi=rssi,
+        platform_data=(),
+    )
+    return BluetoothServiceInfoBleak(
+        name=name or address,
+        address=address,
+        rssi=rssi,
+        manufacturer_data=manufacturer_data,
+        service_data={},
+        service_uuids=service_uuids,
+        source="local",
+        device=ble_device(address, name),
+        advertisement=advertisement,
+        connectable=True,
+        time=time.monotonic(),
+        tx_power=-127,
+    )
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
+    """Load the integration from custom_components/."""
+
+
+@pytest.fixture(autouse=True)
+def bluetooth(enable_bluetooth: None) -> None:
+    """Home Assistant's Bluetooth integration, with a mocked scanner."""
+
+
+class FakeHub:
+    """The hub as the BLE stack shows it: a fake BleakClient and callbacks."""
+
+    def __init__(self) -> None:
+        """A hub in range that accepts connections."""
+        self.in_range = True
+        self.client = MagicMock(name="BleakClient")
+        self.client.address = ADDRESS
+        self.client.is_connected = True
+        self.client.start_notify = AsyncMock()
+        self.client.disconnect = AsyncMock()
+        self.establish = AsyncMock(side_effect=self._establish)
+        self.disconnected_callback: Callable[[Any], None] | None = None
+
+    async def _establish(self, *args: Any, **kwargs: Any) -> MagicMock:
+        self.disconnected_callback = kwargs.get("disconnected_callback")
+        return self.client
+
+    def device(self, hass: Any, address: str, connectable: bool) -> Any:
+        """``async_ble_device_from_address``."""
+        return ble_device(address) if self.in_range else None
+
+    @property
+    def notify(self) -> Callable[[Any, bytearray], None]:
+        """The notification handler the integration subscribed."""
+        return self.client.start_notify.call_args.args[1]
+
+    def send(self, data: bytes) -> None:
+        """Notify a packet."""
+        self.notify(MagicMock(), bytearray(data))
+
+    def drop(self) -> None:
+        """Lose the connection, as bleak reports it."""
+        self.client.is_connected = False
+        assert self.disconnected_callback is not None
+        self.disconnected_callback(self.client)
+
+
+@pytest.fixture
+def hub() -> Generator[FakeHub]:
+    """The fake hub, wired into the coordinator."""
+    fake = FakeHub()
+    with (
+        patch(
+            "custom_components.ooni_connect.coordinator.async_ble_device_from_address",
+            side_effect=fake.device,
+        ),
+        patch(
+            "custom_components.ooni_connect.coordinator.establish_connection",
+            new=fake.establish,
+        ),
+    ):
+        yield fake
+
+
+@pytest.fixture
+def config_entry(hass: HomeAssistant) -> MockConfigEntry:
+    """The config entry of the hub."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=1,
+        unique_id=ADDRESS,
+        title=NAME,
+        data={CONF_ADDRESS: ADDRESS, CONF_NAME: NAME},
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+@pytest.fixture
+async def init_integration(
+    hass: HomeAssistant, config_entry: MockConfigEntry, hub: FakeHub
+) -> MockConfigEntry:
+    """The integration, set up and connected to the fake hub."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    return config_entry

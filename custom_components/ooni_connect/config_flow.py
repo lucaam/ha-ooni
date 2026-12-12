@@ -1,23 +1,29 @@
+"""The configuration flow: Bluetooth discovery or a choice among nearby hubs."""
+
+from __future__ import annotations
+
 import asyncio
+import contextlib
 import logging
 from typing import Any
-import voluptuous as vol
 
-from homeassistant import config_entries
+import voluptuous as vol
+from bleak import BleakClient
+from bleak_retry_connector import establish_connection
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
-    async_discovered_service_info,
     async_ble_device_from_address,
+    async_discovered_service_info,
 )
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
-from homeassistant.data_entry_flow import FlowResult
 
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 
-class OoniConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class OoniConnectConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Ooni Connect Bluetooth."""
 
     VERSION = 1
@@ -33,14 +39,15 @@ class OoniConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Handle bluetooth discovery."""
         await self.async_set_unique_id(discovery_info.address)
         self._abort_if_unique_id_configured(reload_on_update=False)
 
         # Also abort if an existing entry (possibly created without a unique_id)
-        # already has this address in its data. Patch its unique_id while we're here
-        # so future rediscoveries are caught by _abort_if_unique_id_configured.
+        # already has this address in its data. Patch its unique_id while we're
+        # here so future rediscoveries are caught by
+        # _abort_if_unique_id_configured.
         for entry in self._async_current_entries(include_ignore=False):
             if entry.data.get(CONF_ADDRESS) == discovery_info.address:
                 if entry.unique_id is None:
@@ -62,7 +69,7 @@ class OoniConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_bluetooth_confirm(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Confirm discovery."""
         if user_input is not None:
             return await self.async_step_connection_check()
@@ -75,12 +82,13 @@ class OoniConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Handle a flow initialized by the user (manual search)."""
         if user_input is not None:
             self._address = user_input[CONF_ADDRESS]
             self._name = self._discovered_devices[self._address]
-            # Set unique_id to prevent duplicates if the device is later rediscovered
+            # Set unique_id to prevent duplicates if the device is later
+            # rediscovered
             await self.async_set_unique_id(self._address)
             self._abort_if_unique_id_configured(reload_on_update=False)
             # Find RSSI from the discovery info if available
@@ -111,17 +119,18 @@ class OoniConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_connection_check(
         self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
+    ) -> ConfigFlowResult:
         """Attempt a BLE connection and warn the user if it fails."""
         if user_input is not None:
-            # User acknowledged the warning (or form was submitted) — create the entry
+            # User acknowledged the warning (or form was submitted): create the
+            # entry
             return self.async_create_entry(
                 title=self._name,
                 data={CONF_ADDRESS: self._address, CONF_NAME: self._name},
             )
 
-        # If the device is already connected via an existing coordinator, skip the
-        # test to avoid kicking out the live connection.
+        # If the device is already connected via an existing coordinator, skip
+        # the test to avoid kicking out the live connection.
         if self._is_already_connected():
             return self.async_create_entry(
                 title=self._name,
@@ -137,13 +146,16 @@ class OoniConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 data={CONF_ADDRESS: self._address, CONF_NAME: self._name},
             )
 
-        # Connection failed — show warning.
+        # Connection failed: show warning.
         # Do NOT set errors={} here: when there is no data_schema, HA renders
         # only the error banner and skips the description entirely.
-        # All troubleshooting info (including the exact error) is in the description.
+        # All troubleshooting info (including the exact error) is in the
+        # description.
         _LOGGER.warning(
             "Config flow connection check failed for %s (%s): %s",
-            self._name, self._address, error_message,
+            self._name,
+            self._address,
+            error_message,
         )
         self._set_confirm_only()
         return self.async_show_form(
@@ -156,27 +168,22 @@ class OoniConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     def _is_already_connected(self) -> bool:
-        """Return True if any existing coordinator is already connected to this address."""
+        """Return True if an existing coordinator is connected to this address."""
         for coordinator in self.hass.data.get(DOMAIN, {}).values():
-            if getattr(coordinator, "address", None) == self._address and \
-                    getattr(coordinator, "is_connected", False):
+            if getattr(coordinator, "address", None) == self._address and getattr(
+                coordinator, "is_connected", False
+            ):
                 return True
         return False
 
     async def _try_connect(self) -> tuple[bool, str]:
         """Try a single BLE connection attempt with a short timeout.
-        
+
         Returns (True, "") on success, (False, error_message) on failure.
         """
-        try:
-            from bleak import BleakClient
-            from bleak_retry_connector import establish_connection
-        except ImportError:
-            msg = "bleak_retry_connector not available"
-            _LOGGER.error("Config flow: %s", msg)
-            return False, msg
-
-        ble_device = async_ble_device_from_address(self.hass, self._address, connectable=True)
+        ble_device = async_ble_device_from_address(
+            self.hass, self._address, connectable=True
+        )
         if not ble_device:
             msg = f"Device {self._address} not found in Bluetooth scanner"
             _LOGGER.debug("Config flow: %s", msg)
@@ -192,23 +199,23 @@ class OoniConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     name="Ooni Config Check",
                     max_attempts=1,
                 )
+        except TimeoutError:
+            return False, "Connection timed out after 10 seconds"
+        except Exception as err:  # noqa: BLE001 (the BLE stack raises anything)
+            _LOGGER.debug("Config flow: connection check failed: %s", err)
+            # Strip the advice suffix that bleak_retry_connector appends
+            # ("Interference/range; External Bluetooth adapter...") to keep it
+            # concise
+            message = str(err)
+            if ": Interference/range" in message:
+                message = message.split(": Interference/range", maxsplit=1)[0]
+            return False, message
+        else:
             if client.is_connected:
                 _LOGGER.debug("Config flow: connection successful")
                 return True, ""
             return False, "Connection established but device disconnected immediately"
-        except asyncio.TimeoutError:
-            return False, "Connection timed out after 10 seconds"
-        except Exception as err:
-            _LOGGER.debug("Config flow: connection check failed: %s", err)
-            # Strip the advice suffix that bleak_retry_connector appends
-            # ("Interference/range; External Bluetooth adapter…") to keep it concise
-            message = str(err)
-            if ": Interference/range" in message:
-                message = message.split(": Interference/range")[0]
-            return False, message
         finally:
             if client is not None:
-                try:
+                with contextlib.suppress(Exception):
                     await client.disconnect()
-                except Exception:
-                    pass
