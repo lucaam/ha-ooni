@@ -30,7 +30,11 @@ def coordinator_of(
 async def poll(
     hass: HomeAssistant, freezer: FrozenDateTimeFactory, seconds: int
 ) -> None:
-    """Let ``seconds`` pass: the coordinator polls every 60 seconds."""
+    """Let ``seconds`` pass.
+
+    The coordinator polls every 60 seconds, plus a random fraction of a
+    second: 61 seconds always include a poll.
+    """
     freezer.tick(timedelta(seconds=seconds))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
@@ -52,7 +56,7 @@ async def test_reconnects_after_losing_the_connection(
     assert not coordinator.is_connected
 
     hub.client.is_connected = True
-    await poll(hass, freezer, 60)
+    await poll(hass, freezer, 61)
 
     assert hub.establish.await_count == 2
     assert coordinator.is_connected
@@ -67,8 +71,8 @@ async def test_no_new_attempt_while_connected(
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    await poll(hass, freezer, 60)
-    await poll(hass, freezer, 60)
+    await poll(hass, freezer, 61)
+    await poll(hass, freezer, 61)
 
     assert hub.establish.await_count == 1
 
@@ -85,7 +89,7 @@ async def test_retries_while_out_of_range(
     coordinator = coordinator_of(hass, config_entry)
 
     hub.in_range = True
-    await poll(hass, freezer, 60)
+    await poll(hass, freezer, 61)
 
     assert hub.establish.await_count == 1
     assert coordinator.is_connected
