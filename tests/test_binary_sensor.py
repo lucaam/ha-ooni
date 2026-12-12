@@ -97,7 +97,7 @@ async def test_the_connection_sensor_turns_on_as_soon_as_connected(
 
     hub.in_range = True
     # The update that starts the connection attempt, not a later one.
-    freezer.tick(timedelta(seconds=60))
+    freezer.tick(timedelta(seconds=61))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
