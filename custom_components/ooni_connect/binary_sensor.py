@@ -9,32 +9,34 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import OoniConnectCoordinator
+from .entity import OoniEntity
 
+#: The binary sensor of the Bluetooth connection itself.
+CONNECTION = "status_connected"
+
+# Never change the keys: they are in the unique ids of the entities.
 BINARY_SENSORS: tuple[BinarySensorEntityDescription, ...] = (
     BinarySensorEntityDescription(
-        key="status_connected",
-        name="Bluetooth Connection",
+        key=CONNECTION,
+        translation_key=CONNECTION,
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
     ),
     BinarySensorEntityDescription(
         key="probe_p1_connected",
-        name="Probe 1 Connected",
+        translation_key="probe_p1_connected",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
     ),
     BinarySensorEntityDescription(
         key="probe_p2_connected",
-        name="Probe 2 Connected",
+        translation_key="probe_p2_connected",
         device_class=BinarySensorDeviceClass.CONNECTIVITY,
     ),
     BinarySensorEntityDescription(
         key="eco_mode",
-        name="Eco Mode",
+        translation_key="eco_mode",
         device_class=BinarySensorDeviceClass.POWER,
     ),
 )
@@ -45,52 +47,29 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up binary sensors."""
+    """Set up the binary sensors of a hub."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities(
         OoniBinarySensor(coordinator, description) for description in BINARY_SENSORS
     )
 
 
-class OoniBinarySensor(CoordinatorEntity[OoniConnectCoordinator], BinarySensorEntity):
-    """Represents a binary (on/off) sensor."""
+class OoniBinarySensor(OoniEntity, BinarySensorEntity):
+    """A state of the hub, or its Bluetooth connection."""
 
-    def __init__(
-        self,
-        coordinator: OoniConnectCoordinator,
-        description: BinarySensorEntityDescription,
-    ) -> None:
-        """Initialize the binary sensor of ``description``."""
-        super().__init__(coordinator)
-        self.entity_description = description
-        self._attr_unique_id = f"{coordinator.address}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.address)},
-            name=coordinator.device_name,
-            manufacturer="Ooni",
-        )
+    entity_description: BinarySensorEntityDescription
 
     @property
     def is_on(self) -> bool | None:
-        """Return whether the sensor is on or off."""
-        # Special case: the connection sensor itself
-        if self.entity_description.key == "status_connected":
+        """The state; for the connection, whether it is up."""
+        if self.entity_description.key == CONNECTION:
             return self.coordinator.is_connected
-
-        # All other sensors (probes, eco mode): return None when no data is
-        # available
-        if not self.coordinator.data:
-            return None
-
-        return getattr(self.coordinator.data, self.entity_description.key, False)
+        value = getattr(self.coordinator.data, self.entity_description.key, None)
+        return None if value is None else bool(value)
 
     @property
     def available(self) -> bool:
-        """Return whether the sensor is available."""
-        # The connection sensor is always available (it represents the
-        # connection state itself)
-        if self.entity_description.key == "status_connected":
+        """The connection sensor is always available: off when disconnected."""
+        if self.entity_description.key == CONNECTION:
             return True
-
-        # All other sensors are only available when data has been received
-        return self.coordinator.last_update_success
+        return super().available

@@ -71,7 +71,10 @@ def test_decodes_a_notification() -> None:
 def test_decodes_the_temperatures_little_endian() -> None:
     raw = bytes([0x14, 0x00, 0x91, 0x01, 0xFC, 0xFF, 0x00, 0x00, 0x01, 0x02, 0x50])
 
-    decoded = PacketNotify.decode(raw)
+    decoded = PacketNotify.decode(bytearray(raw))
+
+    assert decoded.raw == raw
+    assert isinstance(decoded.raw, bytes)
 
     assert decoded.ambient_a == 401  # 0x0191
     assert decoded.ambient_b == 0xFFFC == NO_READING

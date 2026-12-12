@@ -22,11 +22,12 @@ The integration is `custom_components/ooni_connect/`:
 
 | File | What |
 | --- | --- |
-| `coordinator.py` | The Bluetooth connection: started in the background, checked every 60 s, reconnected with a backoff; the packets the hub notifies |
-| `sensor.py`, `binary_sensor.py` | The entities (temperatures, battery, connection, probes, eco mode) |
+| `coordinator.py` | The Bluetooth connection: started in the background (at setup, on an advertisement of the hub, at the 60 s update), with a backoff; the last packet, None while disconnected |
+| `entity.py`, `sensor.py`, `binary_sensor.py` | The entities (temperatures, battery, connection, probes, eco mode): unavailable while disconnected, except the connection sensor |
 | `config_flow.py`, `__init__.py` | Discovery, the user step, the connection check; setup and unload |
+| `diagnostics.py` | The connection state and the last packet, raw and decoded |
 | `ooni_connect_bluetooth/` | The protocol library, vendored (its repository was removed): GATT service, packet decoding, client |
-| `strings.json` | Texts of the config flow |
+| `translations/*.json` | Texts (`en.json` is the source; `de.json`, `it.json`): config flow and entity names |
 | `brand/` | Icons shown by Home Assistant 2026.3+ (`python scripts/brand_icon.py`) |
 
 ## Tests
@@ -47,8 +48,8 @@ python3.13 -m venv .venv-min && .venv-min/bin/pip install -r requirements-test-m
 ```
 
 Every new feature or fix comes with its tests. `tests/test_metadata.py` keeps
-the manifest, `hacs.json`, the brand images and the pinned versions
-consistent.
+the manifest, `hacs.json`, the translations (every language has every English
+key), the brand images and the pinned versions consistent.
 
 ## Code style
 
@@ -59,6 +60,9 @@ consistent.
 - Never change the unique id of an entity (`<address>_<key>`) or the keys of
   the entity descriptions: the entity ids of every installation depend on
   them.
+- User texts go to `translations/en.json` and, translated, to the other
+  languages (Home Assistant does not read `strings.json` for custom
+  integrations).
 - No new runtime requirement (`requirements` in `manifest.json` stays empty:
   bleak and bleak-retry-connector come with Home Assistant's Bluetooth
   integration).

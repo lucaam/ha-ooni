@@ -55,21 +55,29 @@ Bluetooth address.
 
 | Entity | Type | Unit | What |
 | --- | --- | --- | --- |
-| Ambient Temperature A | sensor | °C | Oven temperature, ambient sensor A |
-| Ambient Temperature B | sensor | °C | Oven temperature, ambient sensor B |
+| Ambient temperature A | sensor | °C | Oven temperature, ambient sensor A |
+| Ambient temperature B | sensor | °C | Oven temperature, ambient sensor B |
 | Probe 1 | sensor | °C | Food probe 1 |
 | Probe 2 | sensor | °C | Food probe 2 |
 | Battery | sensor | % | Battery of the hub |
-| Bluetooth Connection | binary sensor (connectivity) | | On while Home Assistant is connected to the hub |
-| Probe 1 Connected | binary sensor | | On while probe 1 is plugged in |
-| Probe 2 Connected | binary sensor | | On while probe 2 is plugged in |
-| Eco Mode | binary sensor | | The eco mode of the hub |
+| Bluetooth connection | binary sensor (connectivity) | | On while Home Assistant is connected to the hub |
+| Probe 1 connected | binary sensor | | On while probe 1 is plugged in |
+| Probe 2 connected | binary sensor | | On while probe 2 is plugged in |
+| Eco mode | binary sensor | | The eco mode of the hub |
+
+The names are translated (English, German, Italian) and prefixed with the
+name of the device.
 
 - The temperatures are the degrees the hub reports. A channel without a
   reading (a probe that is not plugged in) is **unknown**, not 65532 °C.
-- Readings are pushed by the hub over the connection; the integration checks
-  the connection every 60 seconds and reconnects when the hub is back in
-  range (waiting at least 60 seconds between attempts).
+- **While the hub is disconnected** (turned off, out of range), every entity
+  but *Bluetooth connection* is **unavailable**: no reading of a hub that is
+  off is shown as current. *Bluetooth connection* stays available and is
+  off. After a reconnection, the entities come back with the first reading.
+- Readings are pushed by the hub over the connection. The integration
+  connects as soon as the hub advertises (turned on, back in range), and
+  also checks every 60 seconds. After a failed attempt it waits 60 seconds,
+  5 minutes when a Bluetooth proxy has no free connection slot.
 - The entities keep their entity ids across updates (their unique ids are
   the Bluetooth address and the key of the measurement).
 
@@ -79,8 +87,11 @@ Bluetooth address.
   connection), wake the hub, move a Bluetooth proxy closer to the oven, or
   add one if your proxies have no free connection slot (each ESPHome proxy
   holds a few active connections at most).
-- **Bluetooth Connection is off**: the hub is off or out of range; the
+- **Bluetooth connection is off**: the hub is off or out of range; the
   integration reconnects by itself.
+- **Diagnostics** (**Settings → Devices & services → Ooni Connect → ⋮ →
+  Download diagnostics**): the state of the connection and the last packet
+  of the hub, raw and decoded. Attach them to an issue about wrong values.
 
 Debug logs (**Settings → Devices & services → Ooni Connect → ⋮ → Enable debug
 logging**), or in `configuration.yaml`:

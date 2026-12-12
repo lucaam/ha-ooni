@@ -1,4 +1,16 @@
-"""The connection to the Ooni Connect hub (Bluetooth Low Energy)."""
+"""The connection to the Ooni Connect hub (Bluetooth Low Energy).
+
+The hub pushes its readings as notifications over a connection, and accepts a
+single connection: the coordinator holds it. Its 60 second "update" does not
+poll the hub, it only starts a connection attempt in the background when the
+hub is disconnected; an advertisement of the hub starts one at once. Failed
+attempts wait before the next one (longer when a Bluetooth proxy has no free
+connection slot).
+
+``data`` is the last packet while connected, and None from the moment the
+connection is lost: the entities are unavailable instead of showing the last
+reading of a hub that is off.
+"""
 
 from __future__ import annotations
 
@@ -6,209 +18,200 @@ import asyncio
 import contextlib
 import logging
 import time
-from datetime import timedelta
-from typing import Any
 
-from bleak import BleakClient
-from bleak.backends.characteristic import BleakGATTCharacteristic
-from bleak_retry_connector import BleakOutOfConnectionSlotsError, establish_connection
-from homeassistant.components.bluetooth import async_ble_device_from_address
-from homeassistant.core import HomeAssistant
+from bleak_retry_connector import BleakOutOfConnectionSlotsError
+from homeassistant.components.bluetooth import (
+    BluetoothCallbackMatcher,
+    BluetoothChange,
+    BluetoothScanningMode,
+    BluetoothServiceInfoBleak,
+    async_ble_device_from_address,
+    async_register_callback,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import DOMAIN
+from .const import (
+    CONNECT_MAX_ATTEMPTS,
+    DOMAIN,
+    MIN_RETRY_INTERVAL,
+    OUT_OF_SLOTS_RETRY_INTERVAL,
+    UPDATE_INTERVAL,
+)
 from .ooni_connect_bluetooth.client import Client
-from .ooni_connect_bluetooth.const import MainService
-from .ooni_connect_bluetooth.exceptions import DecodeError
-from .ooni_connect_bluetooth.packets import PacketNotify
-from .ooni_connect_bluetooth.services import NotifyCharacteristic
+from .ooni_connect_bluetooth.packets import Packet, PacketNotify
 
 _LOGGER = logging.getLogger(__name__)
 
-# Minimum seconds to wait after a normal failed connection attempt before retrying
-_MIN_RETRY_INTERVAL = 60
-# Longer backoff when the proxy runs out of connection slots;
-# slots are held for ~30-60s after a dropped attempt, so wait longer.
-_OUT_OF_SLOTS_RETRY_INTERVAL = 300
 
+class OoniConnectCoordinator(DataUpdateCoordinator[PacketNotify | None]):
+    """Holds the Bluetooth connection to a hub and its last packet."""
 
-class OoniConnectCoordinator(DataUpdateCoordinator[Any]):
-    """Manages the Ooni DT Hub BLE connection."""
-
-    def __init__(self, hass: HomeAssistant, address: str, name: str) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, address: str, name: str
+    ) -> None:
         """Initialize the coordinator of the hub at ``address``."""
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
-            update_interval=timedelta(seconds=60),
+            update_interval=UPDATE_INTERVAL,
         )
         self.address = address
         self.device_name = name
         self.client: Client | None = None
-        self._last_data: PacketNotify | None = None
-        self._lock = asyncio.Lock()
         self._connection_task: asyncio.Task[None] | None = None
-        # No attempt yet: the first one starts at once. (0 would delay it
-        # while time.monotonic(), the uptime of the host, is below 60 s.)
-        self._last_connect_attempt: float = float("-inf")
-        self._connecting: bool = False
+        self._connecting = False
+        #: time.monotonic() before which no connection is attempted.
+        self._next_attempt = float("-inf")
+        #: A failed attempt was logged as a warning: the next ones are debug.
+        self._failure_logged = False
+        self._stopping = False
 
     @property
     def is_connected(self) -> bool:
-        """Return True only when the BLE client is active and connected."""
+        """Whether the Bluetooth connection to the hub is up."""
         return self.client is not None and self.client.is_connected
 
-    def _handle_bluetooth_update(self, data: Any) -> None:
-        """Handle an incoming data packet."""
-        _LOGGER.debug("Ooni data received: %s", data)
+    @property
+    def connecting(self) -> bool:
+        """Whether a connection attempt is running."""
+        return self._connecting
 
-        # DEBUG: log all received data
-        _LOGGER.info(">>> BLUETOOTH UPDATE RECEIVED <<<")
-        _LOGGER.info("Data is None: %s", data is None)
-        _LOGGER.info("Data type: %s", type(data).__name__)
+    @property
+    def seconds_to_next_attempt(self) -> float:
+        """How long the next connection attempt waits (0: none pending)."""
+        return max(0.0, self._next_attempt - time.monotonic())
 
-        if data is not None:
-            _LOGGER.info("Data repr: %s", repr(data))
-            if hasattr(data, "__dict__"):
-                _LOGGER.info("Data.__dict__: %s", data.__dict__)
-            _LOGGER.info(
-                "Dir(data): %s", [x for x in dir(data) if not x.startswith("_")]
-            )
+    @callback
+    def async_start(self) -> CALLBACK_TYPE:
+        """Connect as soon as the hub advertises; returns the unsubscribe."""
+        return async_register_callback(
+            self.hass,
+            self._async_advertisement,
+            BluetoothCallbackMatcher(address=self.address, connectable=True),
+            BluetoothScanningMode.PASSIVE,
+        )
 
-        _LOGGER.info(">>> END BLUETOOTH UPDATE <<<")
+    @callback
+    def _async_advertisement(
+        self, _info: BluetoothServiceInfoBleak, _change: BluetoothChange
+    ) -> None:
+        """The hub advertises: it is on and in range."""
+        self._async_connect_if_needed()
 
-        self._last_data = data
-        self.async_set_updated_data(data)
+    @callback
+    def _async_connect_if_needed(self) -> None:
+        """Start a connection attempt unless connected, connecting or waiting."""
+        if (
+            self._stopping
+            or self._connecting
+            or self.is_connected
+            or time.monotonic() < self._next_attempt
+        ):
+            return
+        # Set the flag before creating the task: a second call (another
+        # advertisement, the next update) does not start a second attempt.
+        self._connecting = True
+        self._connection_task = self.config_entry.async_create_background_task(
+            self.hass, self._connect(), f"{DOMAIN} connect {self.address}"
+        )
 
+    @callback
+    def _handle_packet(self, packet: Packet) -> None:
+        """A packet notified by the hub."""
+        if self._stopping:
+            return
+        _LOGGER.debug("Packet from %s: %s", self.address, packet)
+        self.async_set_updated_data(packet)
+
+    @callback
     def _on_disconnected(self) -> None:
-        """Handle the loss of the connection."""
-        _LOGGER.warning("Ooni connection lost")
+        """The connection is lost: drop the readings, reconnect later."""
         self.client = None
-        # Notify entities so connection-related sensors update immediately.
-        self.async_set_updated_data(self._last_data)
+        if self._stopping:
+            return
+        # Expected whenever the hub is turned off: not a warning.
+        _LOGGER.info("Connection to the Ooni hub %s lost", self.address)
+        # Entities go unavailable now, not at the next update; the connection
+        # sensor turns off.
+        self.async_set_updated_data(None)
 
-    async def _async_update_data(self) -> Any:
-        """Start a connection attempt when needed; called periodically by HA."""
-        if self.client is None or not self.client.is_connected:
-            now = time.monotonic()
-            if (
-                not self._connecting
-                and (now - self._last_connect_attempt) >= _MIN_RETRY_INTERVAL
-            ):
-                # Set both the flag AND the timestamp BEFORE creating the task:
-                # - flag prevents a second task from being spawned before this
-                #   one starts
-                # - timestamp prevents an immediate re-spawn if the task fails
-                #   very quickly (e.g. before establish_connection is reached)
-                self._connecting = True
-                self._last_connect_attempt = now
-                self._connection_task = self.hass.async_create_task(
-                    self._connect_in_background()
-                )
+    async def _async_update_data(self) -> PacketNotify | None:
+        """Start a connection attempt if needed; the readings while connected."""
+        if self.is_connected:
+            return self.data
+        # A connection bleak reports as down without a disconnect callback.
+        self.client = None
+        self._async_connect_if_needed()
+        return None
 
-        return self._last_data
-
-    async def _connect_in_background(self) -> None:
-        """Establish the BLE connection in the background, not blocking HA."""
+    async def _connect(self) -> None:
+        """One connection attempt, in the background."""
+        # A real attempt (the hub was in the scanner) waits before the next
+        # one; a hub out of range is looked up again at the next update or
+        # advertisement.
+        wait: float | None = None
         try:
-            async with self._lock:
-                _LOGGER.debug("Looking for BLE device with address %s...", self.address)
-                ble_device = async_ble_device_from_address(
-                    self.hass, self.address, connectable=True
-                )
-                if not ble_device:
-                    _LOGGER.debug(
-                        "Ooni device not reachable at address: %s", self.address
-                    )
-                    return
-
-                _LOGGER.info(
-                    "BLE device found: %s", ble_device.name or ble_device.address
-                )
-
-                try:
-                    _LOGGER.info("Establishing background connection to Ooni...")
-                    # Use establish_connection directly so we can limit
-                    # max_attempts. Keeping it low (3) avoids exhausting all
-                    # proxy slots in a single run.
-
-                    def _disconnected_callback(bleak_client: BleakClient) -> None:
-                        _LOGGER.info("Device disconnected %s", bleak_client.address)
-                        self._on_disconnected()
-
-                    bleak_client = await establish_connection(
-                        BleakClient,
-                        device=ble_device,
-                        name="Ooni Connect Connection",
-                        disconnected_callback=_disconnected_callback,
-                        max_attempts=3,
-                    )
-
-                    client = Client(bleak_client, None)
-
-                    def _notify_data(
-                        _char: BleakGATTCharacteristic, data: bytearray
-                    ) -> None:
-                        try:
-                            packet_data = NotifyCharacteristic.decode(data)
-                            packet = PacketNotify.decode(packet_data)
-                        except DecodeError as exc:
-                            _LOGGER.error(  # noqa: TRY400 (no traceback needed)
-                                "Failed to decode: %s with error %s", data, exc
-                            )
-                            return
-                        self._handle_bluetooth_update(packet)
-
-                    await bleak_client.start_notify(
-                        MainService.notify.uuid, _notify_data
-                    )
-
-                    if bleak_client.is_connected:
-                        self.client = client
-                        _LOGGER.info("Ooni successfully connected in the background")
-                        # Notify entities so connection-related sensors update
-                        # immediately.
-                        self.async_set_updated_data(self._last_data)
-                    else:
-                        _LOGGER.error("Connection returned but device is not connected")
-                        self.client = None
-                except BleakOutOfConnectionSlotsError as err:
-                    _LOGGER.warning(
-                        "Proxy out of connection slots - waiting %ds before next "
-                        "attempt: %s",
-                        _OUT_OF_SLOTS_RETRY_INTERVAL,
-                        err,
-                    )
-                    self.client = None
-                    # Override the cooldown to a longer value
-                    self._last_connect_attempt = (
-                        time.monotonic()
-                        + _OUT_OF_SLOTS_RETRY_INTERVAL
-                        - _MIN_RETRY_INTERVAL
-                    )
-                except Exception as err:
-                    _LOGGER.exception(
-                        "Background connection failed (%s)", type(err).__name__
-                    )
-                    self.client = None
+            device = async_ble_device_from_address(
+                self.hass, self.address, connectable=True
+            )
+            if device is None:
+                _LOGGER.debug("Ooni hub %s not in range", self.address)
+                return
+            wait = MIN_RETRY_INTERVAL
+            _LOGGER.debug("Connecting to the Ooni hub %s", self.address)
+            client = await Client.connect(
+                device,
+                notify_callback=self._handle_packet,
+                disconnected_callback=self._on_disconnected,
+                max_attempts=CONNECT_MAX_ATTEMPTS,
+            )
+            if not client.is_connected:
+                self._log_failure("the hub dropped the connection")
+                return
+            if self._stopping:
+                await client.disconnect()
+                return
+            self.client = client
+            wait = None
+            self._failure_logged = False
+            _LOGGER.info("Connected to the Ooni hub %s", self.address)
+            # The connection sensor turns on now; readings follow.
+            self.async_update_listeners()
+        except BleakOutOfConnectionSlotsError as err:
+            wait = OUT_OF_SLOTS_RETRY_INTERVAL
+            self._log_failure(f"no free Bluetooth connection slot ({err})")
+        except Exception as err:  # noqa: BLE001 (the Bluetooth stack raises anything)
+            self._log_failure(f"{type(err).__name__}: {err}")
         finally:
             self._connecting = False
-            if self.client is None or not self.client.is_connected:
-                # Normalize a disconnected-but-not-None client to None
-                self.client = None
-                # Reset the cooldown timestamp from the actual failure time, not
-                # from when the attempt started (set in _async_update_data). This
-                # ensures the full _MIN_RETRY_INTERVAL is respected after a
-                # long-running failure.
-                self._last_connect_attempt = time.monotonic()
+            if wait is not None:
+                self._next_attempt = time.monotonic() + wait
 
-    async def async_disconnect(self) -> None:
-        """Disconnect from the device and cancel any pending connection task."""
-        if self._connection_task and not self._connection_task.done():
-            self._connection_task.cancel()
-            self._connection_task = None
-        if self.client is not None:
+    def _log_failure(self, reason: str) -> None:
+        """A failed attempt: a warning the first time, then debug."""
+        level = logging.DEBUG if self._failure_logged else logging.WARNING
+        self._failure_logged = True
+        _LOGGER.log(
+            level,
+            "Cannot connect to the Ooni hub %s, retrying in the background: %s",
+            self.address,
+            reason,
+        )
+
+    async def async_shutdown(self) -> None:
+        """Stop reconnecting and close the connection (unload, stop)."""
+        self._stopping = True
+        await super().async_shutdown()
+        task, self._connection_task = self._connection_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        client, self.client = self.client, None
+        if client is not None:
             with contextlib.suppress(Exception):
-                await self.client.disconnect()
-            self.client = None
+                await client.disconnect()

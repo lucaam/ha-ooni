@@ -62,6 +62,7 @@ def test_the_zip_has_the_integration_at_its_root(root: Path, tmp_path: Path) -> 
         "manifest.json",
         "brand/icon.png",
         "ooni_connect_bluetooth/packets.py",
+        "translations/en.json",
     } <= names
     assert not any(name.endswith(".pyc") for name in names)
     assert manifest["version"] == "1.2.3"

@@ -13,7 +13,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
-from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.components.bluetooth import (
+    BluetoothChange,
+    BluetoothServiceInfoBleak,
+)
 from homeassistant.const import CONF_ADDRESS, CONF_NAME
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -104,6 +107,11 @@ def bluetooth(enable_bluetooth: None) -> None:
     """Home Assistant's Bluetooth integration, with a mocked scanner."""
 
 
+async def settle(hass: HomeAssistant) -> None:
+    """Let everything run, the connection attempts (background tasks) too."""
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+
 class FakeHub:
     """The hub as the BLE stack shows it: a fake BleakClient and callbacks."""
 
@@ -114,15 +122,38 @@ class FakeHub:
         self.client.address = ADDRESS
         self.client.is_connected = True
         self.client.start_notify = AsyncMock()
-        self.client.disconnect = AsyncMock()
+        self.client.disconnect = AsyncMock(side_effect=self._disconnect)
         self.establish = AsyncMock(side_effect=self._establish)
+        #: Raised by the next connection attempts (None: they succeed).
+        self.failure: Exception | None = None
         self.disconnected_callback: Callable[[Any], None] | None = None
+        self.advertisement_callback: Callable[[Any, Any], None] | None = None
+        self.unsubscribe = MagicMock(name="unsubscribe")
 
     async def _establish(self, *args: Any, **kwargs: Any) -> MagicMock:
+        if self.failure is not None:
+            raise self.failure
         self.disconnected_callback = kwargs.get("disconnected_callback")
         # A real connection takes a while: let the loop run meanwhile.
         await asyncio.sleep(0)
+        self.client.is_connected = True
         return self.client
+
+    async def _disconnect(self) -> None:
+        """Close the connection: bleak calls the disconnected callback."""
+        self.drop()
+
+    def register(self, hass: Any, callback: Any, matcher: Any, mode: Any) -> Any:
+        """``async_register_callback``: keep the callback of advertisements."""
+        assert matcher["address"] == ADDRESS
+        assert matcher["connectable"] is True
+        self.advertisement_callback = callback
+        return self.unsubscribe
+
+    def advertise(self) -> None:
+        """The hub advertises (it was turned on, or is back in range)."""
+        assert self.advertisement_callback is not None
+        self.advertisement_callback(service_info(), BluetoothChange.ADVERTISEMENT)
 
     def device(self, hass: Any, address: str, connectable: bool) -> Any:
         """``async_ble_device_from_address``."""
@@ -140,8 +171,8 @@ class FakeHub:
     def drop(self) -> None:
         """Lose the connection, as bleak reports it."""
         self.client.is_connected = False
-        assert self.disconnected_callback is not None
-        self.disconnected_callback(self.client)
+        if self.disconnected_callback is not None:
+            self.disconnected_callback(self.client)
 
 
 @pytest.fixture
@@ -154,8 +185,13 @@ def hub() -> Generator[FakeHub]:
             side_effect=fake.device,
         ),
         patch(
-            "custom_components.ooni_connect.coordinator.establish_connection",
+            "custom_components.ooni_connect.ooni_connect_bluetooth.client."
+            "establish_connection",
             new=fake.establish,
+        ),
+        patch(
+            "custom_components.ooni_connect.coordinator.async_register_callback",
+            side_effect=fake.register,
         ),
     ):
         yield fake
@@ -181,5 +217,5 @@ async def init_integration(
 ) -> MockConfigEntry:
     """The integration, set up and connected to the fake hub."""
     assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await settle(hass)
     return config_entry
