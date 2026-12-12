@@ -1,0 +1,13 @@
+{
+  "name": "ha-ooni-dev",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Development tools of the integration: commitlint (the commit-msg hook and the PR title check).",
+  "devDependencies": {
+    "@commitlint/cli": "^21.0.0",
+    "@commitlint/config-conventional": "^21.0.0"
+  },
+  "scripts": {
+    "commitlint": "commitlint"
+  }
+}

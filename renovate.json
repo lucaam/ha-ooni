@@ -1,0 +1,73 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Every merge to main is released by .github/workflows/release.yml according to its Conventional Commit type (RELEASE.md).",
+    "Once a day (before 6:00, Europe/Rome) Renovate updates one grouped pull request, and merges it once every required check passes:",
+    "- the integration has no Python requirement (the Bluetooth libraries come with Home Assistant), so every dependency is tooling (tests, linters, commitlint, pre-commit hooks, GitHub Actions): chore(deps), no release (it ships with the next one).",
+    "Major updates come one by one and wait for a review. New versions on npm and PyPI wait 3 days before Renovate proposes them.",
+    "The minimum Home Assistant of the tests (requirements-test-min.txt) follows hacs.json and is raised by hand."
+  ],
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "Europe/Rome",
+  "schedule": [
+    "* 0-5 * * *"
+  ],
+  "pre-commit": {
+    "enabled": true
+  },
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Tooling by default: chore(deps), no release",
+      "matchPackageNames": [
+        "*"
+      ],
+      "semanticCommitType": "chore",
+      "semanticCommitScope": "deps"
+    },
+    {
+      "description": "Non-major updates of the tooling: one pull request a day, merged once the checks pass",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "groupName": "tooling",
+      "automerge": true
+    },
+    {
+      "description": "A new version waits 3 days: time for a broken or malicious release to be pulled",
+      "matchDatasources": [
+        "npm",
+        "pypi"
+      ],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "The oldest Home Assistant the tests run against: raised by hand, together with homeassistant in hacs.json",
+      "matchFileNames": [
+        "requirements-test-min.txt"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "aiousbwatcher and serialx are requirements of Home Assistant's usb integration: the tests use the versions Home Assistant pins, so no major updates",
+      "matchPackageNames": [
+        "aiousbwatcher",
+        "serialx"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    }
+  ]
+}

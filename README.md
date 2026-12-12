@@ -1,72 +1,113 @@
-# Ooni Connect Bluetooth for Home Assistant
+# Ooni Connect for Home Assistant
 
-![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+[![CI](https://github.com/lucaam/ha-ooni/actions/workflows/ci.yml/badge.svg)](https://github.com/lucaam/ha-ooni/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/lucaam/ha-ooni)](https://github.com/lucaam/ha-ooni/releases/latest)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
 
-A Home Assistant integration for the **Ooni Digital Thermometer** (standard on the Ooni Karu 16 and also available separately). This integration reads temperatures, battery levels, and probe status directly via Bluetooth Low Energy (BLE).
+A Home Assistant integration for the **Ooni Connect Digital Temperature Hub**
+(Bluetooth name `Ooni_DT_Hub`), the thermometer hub of Ooni pizza ovens. It
+reads the oven temperatures, the food probes and the battery of the hub over
+Bluetooth Low Energy, locally: no cloud, no Ooni account.
 
-## ✨ Features
+Tested with the hub of an Ooni Koda 2 Max.
 
-* **Real-time Temperatures:** Monitor ambient sensors (Ambient A/B) and meat probes (Probe 1/2).
-* **Connection Monitor:** A dedicated sensor tracks whether the thermometer is currently connected or out of range.
-* **Hardware Status:** Monitor whether probes are plugged in and if Eco-mode is active.
-* **Auto-Discovery:** Home Assistant will automatically detect the device when it is powered on.
+## Requirements
 
-## 📦 Installation
+- Home Assistant 2024.12 or newer.
+- Bluetooth in Home Assistant: a local adapter or an
+  [ESPHome Bluetooth proxy](https://esphome.io/components/bluetooth_proxy.html)
+  in range of the oven, with a free **active connection** slot (the hub sends
+  its readings over a connection, not in its advertisements).
+- The hub accepts **one** Bluetooth connection at a time: while the Ooni app
+  is connected to it, Home Assistant cannot be.
 
-### Option 1: Via HACS (Recommended)
-As this is a custom integration, you need to add it as a "Custom Repository":
+## Installation
 
-1. Open HACS in Home Assistant.
-2. Click the menu (three dots) in the top right corner > **Custom repositories**.
-3. Paste the URL of this GitHub repository.
-4. Category: **Integration**.
-5. Click **Add** and install the integration.
-6. **Restart Home Assistant.**
+### HACS
 
-### Option 2: Manual
-1. Download the repository.
-2. Copy the `custom_components/ooni_connect` folder into your Home Assistant directory under `/config/custom_components/`.
-3. Restart Home Assistant.
+1. HACS → ⋮ → **Custom repositories**: add `https://github.com/lucaam/ha-ooni`
+   with the category **Integration**.
+2. Search for **Ooni Connect**, download it and restart Home Assistant.
 
-> **Note:** During the very first restart, Home Assistant will download the required Python library in the background. This restart may take 1–2 minutes longer than usual.
+HACS installs the zip of the latest [release](https://github.com/lucaam/ha-ooni/releases)
+and shows its release notes with each update.
 
-## ⚙️ Configuration
+### Manual
 
-1. Ensure Bluetooth is active on your Home Assistant server (or via ESPHome Proxy).
-2. Turn on your Ooni thermometer.
-3. Navigate to **Settings > Devices & Services**.
-4. The device should either be **automatically discovered**, or:
-5. Click **Add Integration** in the bottom right and search for **Ooni Connect**.
+Download `ooni-connect.zip` from the
+[latest release](https://github.com/lucaam/ha-ooni/releases/latest), extract it
+into `config/custom_components/ooni_connect/` and restart Home Assistant.
 
-## 📊 Available Entities
+## Setup
 
-| Name | Type | Description |
-| :--- | :--- | :--- |
-| **Ambient Temperature A** | Sensor | Temperature inside the oven (Sensor A) |
-| **Ambient Temperature B** | Sensor | Temperature inside the oven (Sensor B) |
-| **Probe 1** | Sensor | Core temperature of Probe 1 |
-| **Probe 2** | Sensor | Core temperature of Probe 2 |
-| **Battery** | Sensor | Charge level in % |
-| **Bluetooth Connection** | Binary Sensor | `On` = Connected, `Off` = Not reachable |
-| **Probe 1/2 Connected** | Binary Sensor | Indicates if the probe is physically plugged in |
-| **Eco Mode** | Binary Sensor | Status of the power-saving mode |
+1. Turn the hub on (and close the Ooni app on your phone).
+2. Home Assistant discovers it: **Settings → Devices & services** shows
+   *Ooni_DT_Hub discovered*; click **Add**. Otherwise **Add integration** →
+   **Ooni Connect** lists the hubs in range.
+3. The integration tries to connect once. If it cannot, it tells you why
+   (the error and the signal strength) and lets you add the hub anyway: it
+   keeps trying in the background.
 
-## ❓ Troubleshooting
+The integration has no options: one entry per hub, identified by its
+Bluetooth address.
 
-**Device is not found**
-* The Ooni thermometer often allows only **one** active Bluetooth connection. Ensure your phone (Ooni App) is not currently connected to the device.
-* Briefly press the power button on the device to wake up the display.
+## Entities
 
-**Sensors are "Unavailable"**
-* Check the **"Bluetooth Connection"** sensor. If it is "Off", the device is out of range or turned off.
-* "Probe 1/2" sensors will show "Unavailable" if no physical probe is plugged in (verify with the "Probe Connected" sensor).
+| Entity | Type | Unit | What |
+| --- | --- | --- | --- |
+| Ambient Temperature A | sensor | °C | Oven temperature, ambient sensor A |
+| Ambient Temperature B | sensor | °C | Oven temperature, ambient sensor B |
+| Probe 1 | sensor | °C | Food probe 1 |
+| Probe 2 | sensor | °C | Food probe 2 |
+| Battery | sensor | % | Battery of the hub |
+| Bluetooth Connection | binary sensor (connectivity) | | On while Home Assistant is connected to the hub |
+| Probe 1 Connected | binary sensor | | On while probe 1 is plugged in |
+| Probe 2 Connected | binary sensor | | On while probe 2 is plugged in |
+| Eco Mode | binary sensor | | The eco mode of the hub |
 
-**Enable Debug Logging**
-If you encounter issues, add the following to your `configuration.yaml`:
+- The temperatures are the degrees the hub reports. A channel without a
+  reading (a probe that is not plugged in) is **unknown**, not 65532 °C.
+- Readings are pushed by the hub over the connection; the integration checks
+  the connection every 60 seconds and reconnects when the hub is back in
+  range (waiting at least 60 seconds between attempts).
+- The entities keep their entity ids across updates (their unique ids are
+  the Bluetooth address and the key of the measurement).
+
+## Troubleshooting
+
+- **Not discovered / cannot connect**: close the Ooni app (it holds the only
+  connection), wake the hub, move a Bluetooth proxy closer to the oven, or
+  add one if your proxies have no free connection slot (each ESPHome proxy
+  holds a few active connections at most).
+- **Bluetooth Connection is off**: the hub is off or out of range; the
+  integration reconnects by itself.
+
+Debug logs (**Settings → Devices & services → Ooni Connect → ⋮ → Enable debug
+logging**), or in `configuration.yaml`:
 
 ```yaml
 logger:
-  default: info
   logs:
     custom_components.ooni_connect: debug
+```
+
+Report problems in the [issues](https://github.com/lucaam/ha-ooni/issues),
+with the debug log.
+
+## Development
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Every pull
+request is tested (the latest and the oldest supported Home Assistant, 100%
+coverage, hassfest, HACS validation), and every merge to `main` is released
+automatically according to its Conventional Commit type: see
+[RELEASE.md](RELEASE.md).
+
+## Credits
+
+Created by [RookieIVG](https://github.com/RookieIVG/ha-ooni); this fork is
+maintained by [lucaam](https://github.com/lucaam). The Bluetooth protocol
+library (`ooni_connect_bluetooth`) is vendored in the integration, its
+repository having been removed.
+
+Ooni is a trademark of its owner; this project is not affiliated with or
+endorsed by Ooni. MIT License.

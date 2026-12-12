@@ -1,0 +1,187 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Environment files
+.env
+.venv/
+venv/
+ENV/
+env/
+
+# VSCode and IDE settings
+.vscode/
+.idea/
+
+# Caches
+*.log
+*.pot
+*.db
+
+# Home Assistant build artifacts
+dist/
+build/
+*.tar.gz
+*.whl
+
+# Home Assistant configuration files (e.g., secrets)
+config/.secrets
+config/.config
+
+# HACS temporary files
+hacs/.hacs
+hacs/.config
+
+# PyInstaller and similar
+*.spec
+
+# File that contains sensitive data
+auth/
+
+# Cookiecutter generated files
+cookiecutter.json
+
+# Specific config files
+/config
+config2/*
+
+# Tests and test configuration
+tests/testing_config/deps
+tests/testing_config/home-assistant.log*
+
+# hass-release
+data/
+.token
+
+# Translations
+homeassistant/components/*/translations
+*.mo
+
+# Hide sublime text stuff
+*.sublime-project
+*.sublime-workspace
+
+# Hide some OS X stuff
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon
+
+# Thumbnails
+._*
+
+# IntelliJ IDEA
+.idea
+*.iml
+
+# pytest and related files
+.pytest_cache
+.cache
+.coverage
+coverage.xml
+nosetests.xml
+htmlcov/
+test-reports/
+test-results.xml
+test-output.xml
+pytest-*.txt
+
+# C extensions
+*.so
+
+# Packages and Python-related artifacts
+*.egg
+*.egg-info
+sdist
+develop-eggs
+.installed.cfg
+lib
+lib64
+pip-wheel-metadata
+
+# Logs
+pip-log.txt
+
+# Mr Developer
+.mr.developer.cfg
+.project
+.pydevproject
+
+# Python version files
+.python-version
+.tool-versions
+
+# Emacs auto backups
+*~
+*#
+*.orig
+
+# venv and related files
+pyvenv.cfg
+pip-selfcheck.json
+Pipfile*
+share/*
+/Scripts/
+
+# vim temporary files
+*.swp
+*.swo
+tags
+ctags.tmp
+
+# Vagrant stuff
+virtualization/vagrant/setup_done
+virtualization/vagrant/.vagrant
+virtualization/vagrant/config
+
+# Visual Studio Code
+.vscode/*
+!.vscode/cSpell.json
+!.vscode/extensions.json
+!.vscode/tasks.json
+
+# Windows Explorer
+desktop.ini
+/home-assistant.pyproj
+/home-assistant.sln
+/.vs/*
+
+# mypy
+/.mypy_cache/*
+/.dmypy.json
+
+# Secrets
+.lokalise_token
+
+# Monkeytype
+monkeytype.sqlite3
+
+# Azure Restore Cache
+tmp_cache
+
+# Python Language Server / Rope
+.ropeproject
+
+# Will be created from script/split_tests.py
+pytest_buckets.txt
+
+# Artifacts
+*.egg-info
+*/build/*
+*/dist/*
+
+# Miscellaneous
+.ruff_cache
+
+# Home Assistant configuration
+config/*
+!config/configuration.yaml
+
+# commitlint (npm ci)
+node_modules/
+
+# Test environments (CONTRIBUTING.md)
+.venv-min/
