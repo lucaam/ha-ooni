@@ -68,3 +68,16 @@ async def test_failed_unload_keeps_the_entry(
         assert not await hass.config_entries.async_unload(init_integration.entry_id)
 
     assert init_integration.entry_id in hass.data[DOMAIN]
+
+
+async def test_setup_connects_at_once_on_a_freshly_booted_host(
+    hass: HomeAssistant, config_entry: MockConfigEntry, hub: FakeHub
+) -> None:
+    # time.monotonic() counts from the boot of the host.
+    with patch(
+        "custom_components.ooni_connect.coordinator.time.monotonic", return_value=12.0
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert hass.data[DOMAIN][config_entry.entry_id].is_connected
